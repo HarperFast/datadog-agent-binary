@@ -334,6 +334,10 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/')
+    environment: Release
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -368,7 +372,8 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: ${{ env.NODE_VERSION }}
+          # trusted publishing needs npm 11.5.1+, which Node 22 does not bundle
+          node-version: "24"
           cache: "npm"
           registry-url: "https://registry.npmjs.org"
 
@@ -392,6 +397,15 @@ jobs:
         run: |
           node scripts/create-platform-packages.js --all
 
+      - name: Select dist-tag
+        id: dist-tag
+        run: |
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            echo "tag=next" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=latest" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Publish platform packages
         run: |
           for platform_dir in npm/*/; do
@@ -402,7 +416,7 @@ jobs:
 
             # Check if binaries exist
             if [ -d "bin" ] && [ "$(ls -A bin)" ]; then
-              npm publish --access public
+              npm publish --provenance --access public --tag "$TAG"
               echo "Published @harperfast/datadog-agent-binary-$platform"
             else
               echo "Skipping $platform - no binaries found"
@@ -411,9 +425,9 @@ jobs:
             cd - > /dev/null
           done
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          TAG: ${{ steps.dist-tag.outputs.tag }}
 
       - name: Publish main package
-        run: npm publish --access public
+        run: npm publish --provenance --access public --tag "$TAG"
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          TAG: ${{ steps.dist-tag.outputs.tag }}
