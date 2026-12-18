@@ -377,8 +377,9 @@ jobs:
           cache: "npm"
           registry-url: "https://registry.npmjs.org"
 
+      # This job can mint npm publish tokens, so dependency install scripts do not run here.
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Build TypeScript
         run: npm run build
@@ -406,6 +407,8 @@ jobs:
             echo "tag=latest" >> "$GITHUB_OUTPUT"
           fi
 
+      # Each publish skips a package already on npm at this version, so re-running
+      # the job after a partial publish finishes the rest.
       - name: Publish platform packages
         run: |
           for platform_dir in npm/*/; do
@@ -415,11 +418,13 @@ jobs:
             cd "$platform_dir"
 
             # Check if binaries exist
-            if [ -d "bin" ] && [ "$(ls -A bin)" ]; then
+            if [ ! -d "bin" ] || [ -z "$(ls -A bin)" ]; then
+              echo "Skipping $platform - no binaries found"
+            elif [ "$(npm view "$(jq -r .name package.json)@$(jq -r .version package.json)" version 2>/dev/null || true)" = "$(jq -r .version package.json)" ]; then
+              echo "Skipping $platform - this version is already on npm"
+            else
               npm publish --provenance --access public --tag "$TAG"
               echo "Published @harperfast/datadog-agent-binary-$platform"
-            else
-              echo "Skipping $platform - no binaries found"
             fi
 
             cd - > /dev/null
@@ -428,6 +433,12 @@ jobs:
           TAG: ${{ steps.dist-tag.outputs.tag }}
 
       - name: Publish main package
-        run: npm publish --provenance --access public --tag "$TAG"
+        run: |
+          version=$(jq -r .version package.json)
+          if [ "$(npm view "$(jq -r .name package.json)@$version" version 2>/dev/null || true)" = "$version" ]; then
+            echo "Skipping the main package - this version is already on npm"
+          else
+            npm publish --provenance --access public --tag "$TAG"
+          fi
         env:
           TAG: ${{ steps.dist-tag.outputs.tag }}
