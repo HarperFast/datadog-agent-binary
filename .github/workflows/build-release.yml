@@ -372,7 +372,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          # trusted publishing needs npm 11.5.1+, which Node 22 does not bundle
+          # trusted publishing needs npm 11.5.1 or newer, which Node 24 bundles
           node-version: "24"
           cache: "npm"
           registry-url: "https://registry.npmjs.org"
@@ -407,8 +407,6 @@ jobs:
             echo "tag=latest" >> "$GITHUB_OUTPUT"
           fi
 
-      # Each publish skips a package already on npm at this version, so re-running
-      # the job after a partial publish finishes the rest.
       - name: Publish platform packages
         run: |
           for platform_dir in npm/*/; do
@@ -416,11 +414,13 @@ jobs:
             echo "Publishing platform package: $platform"
 
             cd "$platform_dir"
+            name=$(jq -er .name package.json)
+            version=$(jq -er .version package.json)
 
             # Check if binaries exist
             if [ ! -d "bin" ] || [ -z "$(ls -A bin)" ]; then
               echo "Skipping $platform - no binaries found"
-            elif [ "$(npm view "$(jq -r .name package.json)@$(jq -r .version package.json)" version 2>/dev/null || true)" = "$(jq -r .version package.json)" ]; then
+            elif [ "$(npm view "$name@$version" version 2>/dev/null || true)" = "$version" ]; then
               echo "Skipping $platform - this version is already on npm"
             else
               npm publish --provenance --access public --tag "$TAG"
@@ -434,8 +434,9 @@ jobs:
 
       - name: Publish main package
         run: |
-          version=$(jq -r .version package.json)
-          if [ "$(npm view "$(jq -r .name package.json)@$version" version 2>/dev/null || true)" = "$version" ]; then
+          name=$(jq -er .name package.json)
+          version=$(jq -er .version package.json)
+          if [ "$(npm view "$name@$version" version 2>/dev/null || true)" = "$version" ]; then
             echo "Skipping the main package - this version is already on npm"
           else
             npm publish --provenance --access public --tag "$TAG"
