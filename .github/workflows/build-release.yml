@@ -334,6 +334,10 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/')
+    environment: Release
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -368,12 +372,14 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: ${{ env.NODE_VERSION }}
+          # trusted publishing needs npm 11.5.1 or newer, which Node 24 bundles
+          node-version: "24"
           cache: "npm"
           registry-url: "https://registry.npmjs.org"
 
+      # This job can mint npm publish tokens, so dependency install scripts do not run here.
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Build TypeScript
         run: npm run build
@@ -392,6 +398,15 @@ jobs:
         run: |
           node scripts/create-platform-packages.js --all
 
+      - name: Select dist-tag
+        id: dist-tag
+        run: |
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            echo "tag=next" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=latest" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Publish platform packages
         run: |
           for platform_dir in npm/*/; do
@@ -399,21 +414,32 @@ jobs:
             echo "Publishing platform package: $platform"
 
             cd "$platform_dir"
+            name=$(jq -er .name package.json)
+            version=$(jq -er .version package.json)
 
             # Check if binaries exist
-            if [ -d "bin" ] && [ "$(ls -A bin)" ]; then
-              npm publish --access public
-              echo "Published @harperfast/datadog-agent-binary-$platform"
-            else
+            if [ ! -d "bin" ] || [ -z "$(ls -A bin)" ]; then
               echo "Skipping $platform - no binaries found"
+            elif [ "$(npm view "$name@$version" version 2>/dev/null || true)" = "$version" ]; then
+              echo "Skipping $platform - this version is already on npm"
+            else
+              npm publish --provenance --access public --tag "$TAG"
+              echo "Published @harperfast/datadog-agent-binary-$platform"
             fi
 
             cd - > /dev/null
           done
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          TAG: ${{ steps.dist-tag.outputs.tag }}
 
       - name: Publish main package
-        run: npm publish --access public
+        run: |
+          name=$(jq -er .name package.json)
+          version=$(jq -er .version package.json)
+          if [ "$(npm view "$name@$version" version 2>/dev/null || true)" = "$version" ]; then
+            echo "Skipping the main package - this version is already on npm"
+          else
+            npm publish --provenance --access public --tag "$TAG"
+          fi
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          TAG: ${{ steps.dist-tag.outputs.tag }}
