@@ -334,7 +334,6 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/')
-    environment: Release
     permissions:
       contents: read
       id-token: write # npm trusted publishing
