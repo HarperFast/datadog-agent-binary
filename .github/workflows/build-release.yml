@@ -137,12 +137,16 @@ jobs:
           }
         shell: pwsh
 
+      # The Agent source builds partly through its Bazel wrapper (tools/bazel), which
+      # refuses to run in CI unless XDG_CACHE_HOME is an existing absolute directory.
       - name: Build ${{ matrix.platform }} (Unix)
         if: runner.os != 'Windows'
         env:
           DEBUG: true
           DD_AGENT_BUILD_ARGS: ${{ github.event.inputs.agent_build_args }}
+          XDG_CACHE_HOME: ${{ runner.temp }}/xdg-cache
         run: |
+          mkdir -p "$XDG_CACHE_HOME"
           if [ -n "${{ steps.extract_version_unix.outputs.version }}" ]; then
             node dist/cli.js build --datadog-version ${{ steps.extract_version_unix.outputs.version }}
             ls -l build/${{ matrix.platform }}/bin/
@@ -155,7 +159,9 @@ jobs:
         env:
           DEBUG: true
           DD_AGENT_BUILD_ARGS: ${{ github.event.inputs.agent_build_args }}
+          XDG_CACHE_HOME: ${{ runner.temp }}\xdg-cache
         run: |
+          New-Item -ItemType Directory -Force -Path $env:XDG_CACHE_HOME | Out-Null
           if ("${{ steps.extract_version_windows.outputs.version }}" -ne "") {
             node dist/cli.js build --datadog-version ${{ steps.extract_version_windows.outputs.version }}
           } else {
