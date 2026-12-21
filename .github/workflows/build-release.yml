@@ -434,17 +434,19 @@ jobs:
             echo "Publishing platform package: $platform"
 
             cd "$platform_dir"
-            name=$(jq -er .name package.json)
-            version=$(jq -er .version package.json)
 
-            # Check if binaries exist
+            # A platform that didn't build has no binaries and no package.json
             if [ ! -d "bin" ] || [ -z "$(ls -A bin)" ]; then
               echo "Skipping $platform - no binaries found"
-            elif [ "$(npm view "$name@$version" version 2>/dev/null || true)" = "$version" ]; then
-              echo "Skipping $platform - this version is already on npm"
             else
-              npm publish --provenance --access public --tag "$TAG"
-              echo "Published @harperfast/datadog-agent-binary-$platform"
+              name=$(jq -er .name package.json)
+              version=$(jq -er .version package.json)
+              if [ "$(npm view "$name@$version" version 2>/dev/null || true)" = "$version" ]; then
+                echo "Skipping $platform - this version is already on npm"
+              else
+                npm publish --provenance --access public --tag "$TAG"
+                echo "Published @harperfast/datadog-agent-binary-$platform"
+              fi
             fi
 
             cd - > /dev/null
