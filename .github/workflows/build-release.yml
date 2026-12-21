@@ -105,6 +105,20 @@ jobs:
         run: |
           choco install cmake --installargs 'ADD_CMAKE_TO_PATH=System'
 
+      # The Agent's Bazel build runs Windows build steps through MSYS2 at C:\tools\msys64,
+      # a path its .bazelrc hardcodes. These are the packages Datadog's own Windows build
+      # image installs there.
+      - name: Setup MSYS2 (Windows)
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
+        with:
+          location: C:\tools
+          msystem: MINGW64
+          update: true
+          install: >-
+            autoconf autogen automake diffutils file gawk grep libtool m4 make patch
+            pkg-config sed texinfo texinfo-tex wget mingw-w64-x86_64-gcc
+
       - name: Install dependencies
         run: npm ci
 
