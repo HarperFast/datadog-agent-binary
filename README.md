@@ -102,9 +102,9 @@ if (!process.env.DD_API_KEY) {
 		const binaryPath = await new BinaryManager().ensureBinary();
 		// The Agent outlives Harper restarts, so its errors go to a file: a pipe would close under it.
 		const errorOutput = openSync(errorFile, 'a');
-		const errorStart = fstatSync(errorOutput).size;
-		let agent;
+		let agent, errorStart;
 		try {
+			errorStart = fstatSync(errorOutput).size;
 			// Harper starts one Agent per server, however many threads run this file.
 			agent = spawn(binaryPath, ['run', '-c', appDir], {
 				name: 'datadog-agent',
@@ -129,7 +129,7 @@ if (!process.env.DD_API_KEY) {
 			agent.on('exit', (code, signal) => {
 				let lastError = '';
 				try {
-					lastError = readFileSync(errorFile, 'utf8').slice(errorStart).trim().split('\n').at(-1);
+					lastError = readFileSync(errorFile).subarray(errorStart).toString().trim().split('\n').at(-1);
 				} catch {
 					// A redeploy may have replaced the folder.
 				}

@@ -33,7 +33,7 @@ logs:
   - type: file
     # Harper's log folder (logging.root in `harper get_configuration`) + /hdb.log.
     # On Harper Fabric: /home/harperdb/harper/log/hdb.log
-    path: "/path/to/harper/log/hdb.log"
+    path: '/path/to/harper/log/hdb.log'
     # `service` correlates these logs with APM traces / RUM. Use the same value
     # as DD_SERVICE / the tracer's service name.
     service: "harper"
