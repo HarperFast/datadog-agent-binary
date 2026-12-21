@@ -31,7 +31,8 @@
 
 logs:
   - type: file
-    # {ROOTPATH}/log/hdb.log — set to your Harper log path.
+    # Harper's log folder (logging.root in `harper get_configuration`) + /hdb.log.
+    # On Harper Fabric: /home/harperdb/harper/log/hdb.log
     path: "/path/to/harper/log/hdb.log"
     # `service` correlates these logs with APM traces / RUM. Use the same value
     # as DD_SERVICE / the tracer's service name.
@@ -44,5 +45,5 @@ logs:
       - type: multi_line
         name: harper_new_log_starts_with_timestamp
         pattern: '\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}'
-    # env / version are inherited globally from DD_ENV / DD_VERSION (or the
-    # Agent config) — no need to set them per source here.
+    # The Agent adds its global `env` (DD_ENV, or `env:` in datadog.yaml) to
+    # every log, so it is not set per source here.

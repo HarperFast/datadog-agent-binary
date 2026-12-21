@@ -12,10 +12,14 @@
 	},
 	"packageRules": [
 		{
+			"matchDepTypes": ["action"],
+			"pinDigests": true
+		},
+		{
 			"groupName": "pin digests",
 			"groupSlug": "all-digests",
 			"matchDepTypes": ["action"],
-			"pinDigests": true
+			"matchUpdateTypes": ["pin", "pinDigest", "digest"]
 		},
 		{
 			"description": "This package's own platform packages. At release, `npm version` runs scripts/update-optional-deps.js, which sets them to the version being published, so Renovate must never move them.",
