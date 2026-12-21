@@ -1,0 +1,49 @@
+# Harper log collection for the Datadog Agent.
+#
+# Drop this into the Agent's conf.d as `harperdb.d/conf.yaml` (point the Agent
+# at it with `confd_path`/`DD_CONFD_PATH`, or copy it into the Agent's own
+# conf.d). Requires log collection to be on: `logs_enabled: true` in
+# datadog.yaml, or `DD_LOGS_ENABLED=true`.
+#
+# WHY THE multi_line RULE
+# -----------------------
+# Harper writes hdb.log as plain text, NOT JSON. A single event starts with an
+# ISO-8601 timestamp and its stack traces / pretty-printed error objects spill
+# onto many following lines that do NOT start with a timestamp, e.g.:
+#
+#   2026-05-22T22:28:41.020Z [main/0] [warn] [analytics]: Error ... ENOENT ...
+#       at Object.readdirSync (node:fs:1583:26)
+#       at storeDBSizeMetrics (.../analytics/write.ts:327:31)
+#     code: 'ENOENT',
+#   }
+#
+# By default the Agent tails one physical line = one log, so every `at ...` /
+# `code:` line arrives in Datadog as its own entry. That is the "logs coming in
+# line by line" problem.
+#
+# The multi_line rule below tells the Agent that a NEW log begins only when a
+# line starts with a timestamp; every other line is appended to the entry
+# above it.
+#
+# NOTE: `source` is intentionally omitted. The multi_line rule works without
+# it. Add `source: harperdb` only if you build a Datadog log pipeline that
+# parses these plain-text entries.
+
+logs:
+  - type: file
+    # Harper's log folder (logging.root in `harper get_configuration`) + /hdb.log.
+    # On Harper Fabric: /home/harperdb/harper/log/hdb.log
+    path: '/path/to/harper/log/hdb.log'
+    # `service` correlates these logs with APM traces / RUM. Use the same value
+    # as DD_SERVICE / the tracer's service name.
+    service: "harper"
+    log_processing_rules:
+      # A new log entry starts with an ISO-8601 timestamp; everything else
+      # (stack frames, error-object lines) is appended to the entry above it.
+      # The pattern is auto-anchored to the start of the line by Datadog — do
+      # not add a leading '^'. Single-quoted so YAML keeps the backslashes.
+      - type: multi_line
+        name: harper_new_log_starts_with_timestamp
+        pattern: '\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}'
+    # The Agent adds its global `env` (DD_ENV, or `env:` in datadog.yaml) to
+    # every log, so it is not set per source here.

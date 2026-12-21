@@ -1,0 +1,36 @@
+{
+	"$schema": "https://docs.renovatebot.com/renovate-schema.json",
+	"extends": ["config:recommended"],
+	"timezone": "America/New_York",
+	"schedule": ["before 9am on Monday"],
+	"prConcurrentLimit": 2,
+	"minimumReleaseAge": "7 days",
+	"internalChecksFilter": "strict",
+	"automerge": false,
+	"lockFileMaintenance": {
+		"enabled": false
+	},
+	"packageRules": [
+		{
+			"matchDepTypes": ["action"],
+			"pinDigests": true
+		},
+		{
+			"groupName": "pin digests",
+			"groupSlug": "all-digests",
+			"matchDepTypes": ["action"],
+			"matchUpdateTypes": ["pin", "pinDigest", "digest"]
+		},
+		{
+			"description": "This package's own platform packages. At release, `npm version` runs scripts/update-optional-deps.js, which sets them to the version being published, so Renovate must never move them.",
+			"matchPackageNames": ["@harperfast/datadog-agent-binary-*"],
+			"enabled": false
+		},
+		{
+			"groupName": "all non-major dependencies",
+			"groupSlug": "all-minor-patch",
+			"matchUpdateTypes": ["minor", "patch"],
+			"matchCurrentVersion": "!/^0/"
+		}
+	]
+}
