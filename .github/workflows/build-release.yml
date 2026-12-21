@@ -15,13 +15,7 @@ on:
 
 env:
   NODE_VERSION: "22"
-  # Must satisfy the agent's go.mod `go` directive — agent 7.79.x needs Go 1.25.x.
-  GO_VERSION: "1.25.8"
-  # The Datadog Agent version this package BUNDLES. This is independent of the
-  # package's own release version (the git tag / npm version). Set it to the
-  # upstream Datadog Agent release you want to ship; bump it on its own cadence.
-  # A workflow_dispatch `datadog_version` input overrides it for one-off builds.
-  DATADOG_AGENT_VERSION: "7.79.1"
+  GO_VERSION: "1.23"
 
 jobs:
   build:
@@ -111,43 +105,62 @@ jobs:
         run: |
           choco install cmake --installargs 'ADD_CMAKE_TO_PATH=System'
 
+      # The Agent's Bazel build runs Windows build steps through MSYS2 at C:\tools\msys64,
+      # a path its .bazelrc hardcodes. These are the packages Datadog's own Windows build
+      # image installs there.
+      - name: Setup MSYS2 (Windows)
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
+        with:
+          location: C:\tools
+          msystem: MINGW64
+          update: true
+          install: >-
+            autoconf autogen automake diffutils file gawk grep libtool m4 make patch
+            pkg-config sed texinfo texinfo-tex wget mingw-w64-x86_64-gcc
+
       - name: Install dependencies
         run: npm ci
 
       - name: Build TypeScript
         run: npm run build
 
-      # The agent version to BUILD is independent of the package release version
-      # (the git tag). It comes from a workflow_dispatch input if given,
-      # otherwise the DATADOG_AGENT_VERSION env above. The tag only drives the
-      # npm package version (set in the publish job).
-      - name: Resolve Datadog Agent version to build (Unix)
+      - name: Extract version from tag (Unix)
         if: runner.os != 'Windows'
         id: extract_version_unix
         run: |
           if [ -n "${{ github.event.inputs.datadog_version }}" ]; then
             echo "version=${{ github.event.inputs.datadog_version }}" >> $GITHUB_OUTPUT
+          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            echo "version=${GITHUB_REF#refs/tags/v}" >> $GITHUB_OUTPUT
           else
-            echo "version=${DATADOG_AGENT_VERSION}" >> $GITHUB_OUTPUT
+            echo "version=" >> $GITHUB_OUTPUT
           fi
 
-      - name: Resolve Datadog Agent version to build (Windows)
+      - name: Extract version from tag (Windows)
         if: runner.os == 'Windows'
         id: extract_version_windows
         run: |
           if ("${{ github.event.inputs.datadog_version }}" -ne "") {
             echo "version=${{ github.event.inputs.datadog_version }}" >> $env:GITHUB_OUTPUT
+          } elseif ("${{ github.ref }}" -like "refs/tags/v*") {
+            $version = "${{ github.ref }}" -replace "refs/tags/v", ""
+            echo "version=$version" >> $env:GITHUB_OUTPUT
           } else {
-            echo "version=$env:DATADOG_AGENT_VERSION" >> $env:GITHUB_OUTPUT
+            echo "version=" >> $env:GITHUB_OUTPUT
           }
         shell: pwsh
 
+      # The Agent source builds partly through its Bazel wrapper (tools/bazel), which
+      # refuses to run in CI unless XDG_CACHE_HOME is an existing absolute directory.
       - name: Build ${{ matrix.platform }} (Unix)
         if: runner.os != 'Windows'
         env:
           DEBUG: true
           DD_AGENT_BUILD_ARGS: ${{ github.event.inputs.agent_build_args }}
+          XDG_CACHE_HOME: ${{ runner.temp }}/xdg-cache
         run: |
+          mkdir -p "$XDG_CACHE_HOME"
           if [ -n "${{ steps.extract_version_unix.outputs.version }}" ]; then
             node dist/cli.js build --datadog-version ${{ steps.extract_version_unix.outputs.version }}
             ls -l build/${{ matrix.platform }}/bin/
@@ -160,7 +173,9 @@ jobs:
         env:
           DEBUG: true
           DD_AGENT_BUILD_ARGS: ${{ github.event.inputs.agent_build_args }}
+          XDG_CACHE_HOME: ${{ runner.temp }}\xdg-cache
         run: |
+          New-Item -ItemType Directory -Force -Path $env:XDG_CACHE_HOME | Out-Null
           if ("${{ steps.extract_version_windows.outputs.version }}" -ne "") {
             node dist/cli.js build --datadog-version ${{ steps.extract_version_windows.outputs.version }}
           } else {
@@ -339,6 +354,10 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/')
+    environment: Release
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -373,12 +392,14 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: ${{ env.NODE_VERSION }}
+          # trusted publishing needs npm 11.5.1 or newer, which Node 24 bundles
+          node-version: "24"
           cache: "npm"
           registry-url: "https://registry.npmjs.org"
 
+      # This job can mint npm publish tokens, so dependency install scripts do not run here.
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Build TypeScript
         run: npm run build
@@ -393,19 +414,18 @@ jobs:
           echo "Setting npm package version to $VERSION"
           npm version "$VERSION" --no-git-tag-version --allow-same-version
 
-      # Prerelease tags (anything with a hyphen, e.g. v7.75.5-next.4) publish
-      # under the `next` dist-tag so they do NOT move `latest`. Stable tags
-      # publish under `latest` as usual.
-      - name: Determine npm dist-tag
-        id: disttag
-        run: |
-          if [[ "${GITHUB_REF_NAME}" == *-* ]]; then TAG=next; else TAG=latest; fi
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "Publishing under npm dist-tag: $TAG"
-
       - name: Prepare platform packages with binaries
         run: |
           node scripts/create-platform-packages.js --all
+
+      - name: Select dist-tag
+        id: dist-tag
+        run: |
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            echo "tag=next" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=latest" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Publish platform packages
         run: |
@@ -414,21 +434,32 @@ jobs:
             echo "Publishing platform package: $platform"
 
             cd "$platform_dir"
+            name=$(jq -er .name package.json)
+            version=$(jq -er .version package.json)
 
             # Check if binaries exist
-            if [ -d "bin" ] && [ "$(ls -A bin)" ]; then
-              npm publish --access public --tag ${{ steps.disttag.outputs.tag }}
-              echo "Published @harperfast/datadog-agent-binary-$platform"
-            else
+            if [ ! -d "bin" ] || [ -z "$(ls -A bin)" ]; then
               echo "Skipping $platform - no binaries found"
+            elif [ "$(npm view "$name@$version" version 2>/dev/null || true)" = "$version" ]; then
+              echo "Skipping $platform - this version is already on npm"
+            else
+              npm publish --provenance --access public --tag "$TAG"
+              echo "Published @harperfast/datadog-agent-binary-$platform"
             fi
 
             cd - > /dev/null
           done
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          TAG: ${{ steps.dist-tag.outputs.tag }}
 
       - name: Publish main package
-        run: npm publish --access public --tag ${{ steps.disttag.outputs.tag }}
+        run: |
+          name=$(jq -er .name package.json)
+          version=$(jq -er .version package.json)
+          if [ "$(npm view "$name@$version" version 2>/dev/null || true)" = "$version" ]; then
+            echo "Skipping the main package - this version is already on npm"
+          else
+            npm publish --provenance --access public --tag "$TAG"
+          fi
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          TAG: ${{ steps.dist-tag.outputs.tag }}

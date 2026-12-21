@@ -188,12 +188,12 @@ const result = await new DatadogAgentBuilder().buildForCurrentPlatform({
 
 ### Build requirements
 
-Go (match the agent's `go.mod` — 7.79.x needs Go 1.25.x), Node 18+, Python 3.12, CMake, Git, plus a C toolchain per platform: GCC (Linux), Xcode Command Line Tools (macOS), MinGW-w64 GCC (Windows).
+Go 1.23, Node 18+, Python 3.12, CMake, Git, plus a C toolchain per platform: GCC (Linux), Xcode Command Line Tools (macOS), MinGW-w64 GCC (Windows).
 
 ## How it works
 
 1. **Pre-built binaries via optional dependencies.** The main package is platform-agnostic and declares one `optionalDependency` per platform. Each contains the pre-built agent and is tagged with npm `os`/`cpu`, so `npm install` pulls only the matching one. At runtime `BinaryManager.ensureBinary()` resolves the binary from that installed package (falling back to a locally built binary for the source-build workflow).
-2. **Release process.** GitHub Actions builds the agent for all platforms from Datadog source, smoke-tests that each binary runs standalone, publishes each as its own npm package, and publishes the main package referencing them as optional dependencies. Standalone archives are also attached to the GitHub Release.
+2. **Release process.** GitHub Actions builds the agent for all platforms from Datadog source, smoke-tests that each binary runs standalone, publishes each as its own npm package, and publishes the main package referencing them as optional dependencies. Standalone archives are also attached to the GitHub Release. Pushing a `v*` tag starts it. It publishes through npm trusted publishing, and a tag with a hyphen (such as `v7.75.5-next.3`) publishes to the `next` dist-tag. A new platform package must be published once by hand and given a trusted publisher before a release can include it.
 
 ## Development
 
