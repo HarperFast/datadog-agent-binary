@@ -16,7 +16,7 @@ You add a small Harper application to your cluster. When Harper starts, the appl
 
 You need:
 
-- a Harper Fabric cluster;
+- a Harper Fabric cluster running Harper 5.0.2 or later;
 - a Datadog account and a Datadog [API key](https://docs.datadoghq.com/account_management/api-app-keys/);
 - the Harper CLI on your computer: `npm install -g harper`.
 
@@ -42,8 +42,10 @@ harper login APPLICATION_URL
 Then add the Agent's path:
 
 ```bash
-harper set_configuration applications_allowedSpawnCommands='["npm","node","/home/harperdb/harper/components/datadog/node_modules/@harperfast/datadog-agent-binary-linux-x86_64/bin/datadog-agent","/home/harperdb/harper/components/datadog/node_modules/@harperfast/datadog-agent-binary-linux-arm64/bin/datadog-agent"]' replicated=true
+harper set_configuration applications_allowedSpawnCommands='["npm","node","/home/harperdb/harper/components/datadog/node_modules/@harperfast/datadog-agent-binary-linux-x86_64/bin/datadog-agent","/home/harperdb/harper/components/datadog/node_modules/@harperfast/datadog-agent-binary-linux-arm64/bin/datadog-agent"]' replicated=true target=APPLICATION_URL
 ```
+
+This command and the deploy in step 4 name the cluster with `target=`, so a target saved in your shell or in a `.env` file can't send them to a different cluster.
 
 This replaces the whole list, so it keeps the two default entries, `npm` and `node`. If you added other programs to the list before, include them too. The two Agent paths cover x86 and Arm servers, so the same command works on either. They assume the application is named `datadog`, as in the next step.
 
@@ -80,16 +82,24 @@ import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BinaryManager } from '@harperfast/datadog-agent-binary';
 
 const appDir = fileURLToPath(new URL('.', import.meta.url));
 const runDir = join(appDir, 'run');
+// Give the Agent its own settings and the basics it needs, but not Harper's other secrets.
+const agentEnv = Object.fromEntries(
+	Object.entries(process.env).filter(
+		([name]) =>
+			name.startsWith('DD_') ||
+			/^(PATH|HOME|USERPROFILE|SYSTEMROOT|TMPDIR|TEMP|TMP|TZ|LANG|SSL_CERT_(FILE|DIR)|(HTTPS?|NO)_PROXY)$/i.test(name)
+	)
+);
 
 if (!process.env.DD_API_KEY) {
 	logger.error('Datadog: DD_API_KEY is not set, so the Datadog Agent was not started.');
 } else {
 	try {
 		mkdirSync(runDir, { recursive: true });
+		const { BinaryManager } = await import('@harperfast/datadog-agent-binary');
 		const binaryPath = await new BinaryManager().ensureBinary();
 		// Harper starts one Agent per server, however many threads run this file.
 		const agent = spawn(binaryPath, ['run', '-c', appDir], {
@@ -98,11 +108,13 @@ if (!process.env.DD_API_KEY) {
 			version: 1,
 			stdio: 'ignore',
 			env: {
-				...process.env,
+				...agentEnv,
 				DD_CONFD_PATH: join(appDir, 'conf.d'),
 				DD_RUN_PATH: runDir,
 				DD_LOGS_CONFIG_RUN_PATH: runDir,
 				DD_LOG_FILE: join(runDir, 'agent.log'),
+				// Small enough for `harper get_component_file` to return.
+				DD_LOG_FILE_MAX_SIZE: '4MB',
 			},
 		});
 		if (agent.spawnargs) {
@@ -118,7 +130,7 @@ if (!process.env.DD_API_KEY) {
 }
 ```
 
-`datadog.yaml` holds the Agent's settings. Set `site` to your Datadog site: the address you open Datadog at, without `https://` and without a leading `app.`. So `app.datadoghq.com` becomes `datadoghq.com`, `app.datadoghq.eu` becomes `datadoghq.eu`, and `us5.datadoghq.com` stays as it is. Datadog's [site list](https://docs.datadoghq.com/getting_started/site/) has every site.
+`datadog.yaml` holds the Agent's settings. Set `site` to your Datadog site: the address you open Datadog at, without `https://` and without a leading `app.`. So `app.datadoghq.com` becomes `datadoghq.com`, `app.datadoghq.eu` becomes `datadoghq.eu`, and `us5.datadoghq.com` stays as it is. Datadog's [site list](https://docs.datadoghq.com/getting_started/site/) has every site and shows how to find yours.
 
 ```yaml
 site: datadoghq.com
@@ -146,7 +158,7 @@ logs:
 From inside the `datadog` folder:
 
 ```bash
-harper deploy restart=rolling
+harper deploy restart=rolling target=APPLICATION_URL
 ```
 
 Harper copies the application to every instance in the cluster and installs the Agent package. It then restarts the instances one at a time, which also picks up the secret from step 1 and the allow list from step 2.
@@ -156,28 +168,28 @@ Harper copies the application to every instance in the cluster and installs the 
 1. In Fabric Studio, open **Logs**. Each instance logs `Datadog: started the Datadog Agent` once it has restarted. Just before that, it may log `Datadog: could not start the Datadog Agent: Command … is not allowed` once, because the allow list from step 2 applies only after the restart. If `started` follows, ignore it.
 2. In Datadog, open **Logs** and search for `service:harper`. New log entries show up within a minute or two.
 
-The Agent sends what Harper logs after the Agent first starts. It does not send older entries. It records how far it has read in the application's `run` folder, so after a restart it picks up where it left off.
+The Agent sends what Harper logs after the Agent first starts. It does not send older entries. It records how far it has read in the application's `run` folder, so if the server restarts, it picks up where it left off.
 
 ### Change a setting later
 
-Edit `datadog.yaml` or `conf.d/harperdb.d/conf.yaml`, raise the `version` number in `agent.js` by one, and run `harper deploy restart=rolling` again. Harper replaces the running Agent with one that reads the new settings.
+Edit `datadog.yaml` or `conf.d/harperdb.d/conf.yaml`, raise the `version` number in `agent.js` by one, and run the deploy command from step 4 again. Harper replaces the running Agent with one that reads the new settings.
 
 ### If something is wrong
 
 | What you see | What to do |
 |---|---|
-| `Datadog: DD_API_KEY is not set` in Fabric Studio's logs | Check the secret from step 1: the name is exactly `DD_API_KEY` and it is an **Environment variable**. Then run `harper deploy restart=rolling` again. |
-| `Datadog: could not start the Datadog Agent: Command … is not allowed` | The path in the message is not on the allow list. Repeat step 2 with that exact path, then run `harper deploy restart=rolling` again. |
-| `Datadog: the Datadog Agent stopped` | Read the Agent's own log with `harper get_component_file project=datadog file=run/agent.log`. Fix what it reports, often a typo in `datadog.yaml` or `conf.d/harperdb.d/conf.yaml`, then raise `version` and run `harper deploy restart=rolling` again. |
+| `Datadog: DD_API_KEY is not set` in Fabric Studio's logs | Check the secret from step 1: the name is exactly `DD_API_KEY` and it is an **Environment variable**. Then run the deploy command from step 4 again. |
+| `Datadog: could not start the Datadog Agent: Command … is not allowed` | The path in the message is not on the allow list. Repeat step 2 with that exact path, then run the deploy command from step 4 again. |
+| `Datadog: the Datadog Agent stopped` | Read the Agent's own log with `harper get_component_file project=datadog file=run/agent.log target=APPLICATION_URL`. Fix what it reports, often a typo in `datadog.yaml` or `conf.d/harperdb.d/conf.yaml`, then raise `version` and run the deploy command from step 4 again. |
 | The Agent started, but nothing appears in Datadog | Check that `site` in `datadog.yaml` matches your Datadog web address, and that the API key is valid and belongs to that Datadog account. |
 | Each line of a stack trace shows up as its own entry | The `log_processing_rules` block is missing or mistyped in `conf.d/harperdb.d/conf.yaml`. |
 
 ## Send Harper logs to Datadog from your own Harper server
 
-Follow the [Fabric steps](#send-harper-logs-to-datadog-from-harper-fabric), with these changes:
+You need Harper 5.0.2 or later. Follow the [Fabric steps](#send-harper-logs-to-datadog-from-harper-fabric), with these changes:
 
 - **Step 1:** set `DD_API_KEY` in the environment that starts Harper. On Harper Pro you can instead add it as an Environment variable secret in Harper Studio.
-- **Step 2:** use your server's paths. Run `harper get_configuration` and note two values: `componentsRoot`, the folder applications are deployed to, and `logging.root`, the folder that holds `hdb.log`. Either can be relative to `rootPath`. The Agent's path is `<componentsRoot>/datadog/node_modules/@harperfast/datadog-agent-binary-<platform>/bin/datadog-agent`, where `<platform>` is one of `linux-x86_64`, `linux-arm64`, `macos-arm64` or `windows-x86_64` (on Windows the file is `datadog-agent.exe`). Use the full path, starting from `/`. Leave off `replicated=true` if you run a single server.
+- **Step 2:** use your server's paths. Run `harper get_configuration` and note two values: `componentsRoot`, the folder applications are deployed to, and `logging.root`, the folder that holds `hdb.log`. Either can be relative to `rootPath`. The Agent's path is `<componentsRoot>/datadog/node_modules/@harperfast/datadog-agent-binary-<platform>/bin/datadog-agent`, where `<platform>` is one of `linux-x86_64`, `linux-arm64`, `macos-arm64` or `windows-x86_64` (on Windows the file is `datadog-agent.exe`). Use the full path, from `/` or, on Windows, the drive letter. Harper can't match a path that contains a space, so install Harper in a folder without one. Leave off `replicated=true` if you run a single server, and use your server's operations API address for `target=`.
 - **Step 3:** in `conf.d/harperdb.d/conf.yaml`, set `path` to `<logging.root>/hdb.log`, again as a full path.
 - **Step 4:** on a single server, deploy with `harper deploy restart=true`.
 
@@ -217,6 +229,8 @@ site: datadoghq.com
 run_path: datadog/run
 confd_path: datadog/conf.d
 log_file: datadog/agent.log
+logs_config:
+  run_path: datadog/run
 ```
 
 Then, from the folder that contains `datadog`, start the Agent, replacing `YOUR_API_KEY` with your Datadog API key:
@@ -303,7 +317,7 @@ Go 1.23, Node 18+, Python 3.12, CMake, Git, plus a C toolchain per platform: GCC
 ### How releases work
 
 1. **Pre-built binaries via optional dependencies.** The main package is platform-agnostic and declares one `optionalDependency` per platform. Each contains the pre-built agent and is tagged with npm `os`/`cpu`, so `npm install` pulls only the matching one. At runtime `BinaryManager.ensureBinary()` resolves the binary from that installed package (falling back to a locally built binary for the source-build workflow).
-2. **Release process.** GitHub Actions builds the agent from Datadog source for each platform in its build matrix, checks that each binary runs `datadog-agent version` with the build tree hidden, publishes each as its own npm package, and publishes the main package referencing them as optional dependencies. Standalone archives are also attached to the GitHub Release. Pushing a `v*` tag starts it. It publishes through npm trusted publishing, and a tag with a hyphen (such as `v7.75.5-next.3`) publishes to the `next` dist-tag. A new platform package must be published once by hand and given a trusted publisher before a release can include it.
+2. **Release process.** GitHub Actions builds the agent from Datadog source for each platform in its build matrix, checks that each Linux and macOS binary runs `datadog-agent version` with the build tree hidden, publishes each as its own npm package, and publishes the main package referencing them as optional dependencies. Standalone archives are also attached to the GitHub Release. Pushing a `v*` tag starts it. It publishes through npm trusted publishing, and a tag with a hyphen (such as `v7.75.5-next.3`) publishes to the `next` dist-tag. A new platform package must be published once by hand and given a trusted publisher before a release can include it.
 
 ### Development
 
