@@ -79,10 +79,9 @@ jsResource:
 
 ```js
 import { spawn } from 'node:child_process';
-import { closeSync, mkdirSync, openSync, readFileSync } from 'node:fs';
+import { closeSync, fstatSync, mkdirSync, openSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BinaryManager } from '@harperfast/datadog-agent-binary';
 
 const appDir = fileURLToPath(new URL('.', import.meta.url));
 const runDir = join(appDir, 'run');
@@ -99,9 +98,11 @@ if (!process.env.DD_API_KEY) {
 } else {
 	try {
 		mkdirSync(runDir, { recursive: true });
+		const { BinaryManager } = await import('@harperfast/datadog-agent-binary');
 		const binaryPath = await new BinaryManager().ensureBinary();
 		// The Agent outlives Harper restarts, so its errors go to a file: a pipe would close under it.
 		const errorOutput = openSync(errorFile, 'a');
+		const errorStart = fstatSync(errorOutput).size;
 		let agent;
 		try {
 			// Harper starts one Agent per server, however many threads run this file.
@@ -126,7 +127,12 @@ if (!process.env.DD_API_KEY) {
 			agent.once('spawn', () => logger.notify(`Datadog: started the Datadog Agent (pid ${agent.pid}).`));
 			agent.on('error', (error) => logger.error(`Datadog: the Datadog Agent failed: ${error.message}`));
 			agent.on('exit', (code, signal) => {
-				const lastError = code ? readFileSync(errorFile, 'utf8').trim().split('\n').at(-1) : '';
+				let lastError = '';
+				try {
+					lastError = readFileSync(errorFile, 'utf8').slice(errorStart).trim().split('\n').at(-1);
+				} catch {
+					// A redeploy may have replaced the folder.
+				}
 				logger.error(`Datadog: the Datadog Agent stopped (code ${code}, signal ${signal}). ${lastError}`);
 			});
 		} else {
@@ -180,7 +186,7 @@ The Agent sends what Harper logs after the Agent first starts. It does not send 
 
 ### Change a setting later
 
-Edit `datadog.yaml` or `conf.d/harperdb.d/conf.yaml`, raise the `version` number in `agent.js` by one, and run the deploy command from step 4 again. Harper replaces the running Agent with one that reads the new settings. A few lines Harper logs during the switch can be missed.
+Edit `datadog.yaml` or `conf.d/harperdb.d/conf.yaml`, raise the `version` number in `agent.js` by one, and run the deploy command from step 4 again. Harper replaces the running Agent with one that reads the new settings. Lines Harper logs while no Agent is running, during the switch or since an earlier Agent stopped, may not reach Datadog.
 
 ### If something is wrong
 
@@ -188,8 +194,8 @@ Edit `datadog.yaml` or `conf.d/harperdb.d/conf.yaml`, raise the `version` number
 |---|---|
 | `Datadog: DD_API_KEY is not set` in Fabric Studio's logs | Check the secret from step 1: the name is exactly `DD_API_KEY` and it is an **Environment variable**. Then run the deploy command from step 4 again. |
 | `Datadog: could not start the Datadog Agent: Command … is not allowed` | The path in the message is not on the allow list. Repeat step 2 with that exact path, then run the deploy command from step 4 again. |
-| `Datadog: the Datadog Agent stopped (code 255…` | The message ends with the Agent's error, often a typo in `datadog.yaml` or `conf.d/harperdb.d/conf.yaml`. Fix it, raise `version`, and run the deploy command from step 4 again. |
-| The Agent started, but nothing appears in Datadog | Check that `site` in `datadog.yaml` matches your Datadog web address, and that the API key is valid and belongs to that Datadog account. |
+| `Datadog: the Datadog Agent stopped (code 255…` | The message ends with the Agent's error, often a typo in `datadog.yaml`. Fix it, raise `version`, and run the deploy command from step 4 again. |
+| The Agent started, but nothing appears in Datadog | Check that `site` in `datadog.yaml` matches your Datadog web address, and that the API key is valid and belongs to that Datadog account. Then check that `conf.d/harperdb.d/conf.yaml` is valid YAML and its `path` is Harper's log file. On your own server, the Agent reports problems in `run/agent.log` in the application's folder. |
 | Each line of a stack trace shows up as its own entry | The `log_processing_rules` block is missing or mistyped in `conf.d/harperdb.d/conf.yaml`. |
 
 ## Send Harper logs to Datadog from your own Harper server
@@ -198,7 +204,7 @@ You need Harper 5.0.2 or later. Follow the [Fabric steps](#send-harper-logs-to-d
 
 - **Every command:** replace `APPLICATION_URL` with your server's operations API address, such as `http://localhost:9925`.
 - **Step 1:** set `DD_API_KEY` in the environment that starts Harper.
-- **Step 2:** use your server's paths. Run `harper get_configuration target=APPLICATION_URL` and note two values: `componentsRoot`, the folder applications are deployed to, and `logging.root`, the folder that holds `hdb.log`. Either can be relative to `rootPath`. The Agent's path is `<componentsRoot>/datadog/node_modules/@harperfast/datadog-agent-binary-<platform>/bin/datadog-agent`, where `<platform>` is one of `linux-x86_64`, `linux-arm64`, `macos-arm64` or `windows-x86_64`. Write it in full, from `/`. On Windows, start from the drive letter, use backslashes, and end with `datadog-agent.exe`. Harper can't match a path that contains a space, so install Harper in a folder without one. Leave off `replicated=true` if you run a single server.
+- **Step 2:** use your server's paths. Run `harper get_configuration target=APPLICATION_URL` and note two values: `componentsRoot`, the folder applications are deployed to, and `logging.root`, the folder that holds `hdb.log`. Either can be relative to `rootPath`. The Agent's path is `<componentsRoot>/datadog/node_modules/@harperfast/datadog-agent-binary-<platform>/bin/datadog-agent`, where `<platform>` is one of `linux-x86_64`, `linux-arm64`, `macos-arm64` or `windows-x86_64`. Write it in full, from `/`. On Windows, start from the drive letter, use backslashes, and end with `datadog-agent.exe`. The allow list is JSON, so write each backslash twice in the command, as in `C:\\harper\\components\\…`. Harper can't match a path that contains a space, so install Harper in a folder without one. Leave off `replicated=true` if you run a single server.
 - **Step 3:** in `conf.d/harperdb.d/conf.yaml`, set `path` to `<logging.root>/hdb.log`, again in full.
 - **Step 4:** on a single server, use `restart=true` instead of `restart=rolling`.
 
