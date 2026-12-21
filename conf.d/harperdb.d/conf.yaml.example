@@ -23,13 +23,11 @@
 #
 # The multi_line rule below tells the Agent that a NEW log begins only when a
 # line starts with a timestamp; every other line is appended to the entry
-# above it. Verified against a real hdb.log: 185,440 physical lines collapse to
-# 15,952 actual events, with no continuation line wrongly treated as a new one.
+# above it.
 #
-# NOTE: `source` is intentionally omitted. These logs are not JSON, so there is
-# no JSON pipeline to hit; setting `source: harperdb` only routes them to a
-# pipeline that does not match. Multi-line aggregation is what fixes the
-# splitting, and it happens here in the Agent regardless of source.
+# NOTE: `source` is intentionally omitted. The multi_line rule works without
+# it. Add `source: harperdb` only if you build a Datadog log pipeline that
+# parses these plain-text entries.
 
 logs:
   - type: file
