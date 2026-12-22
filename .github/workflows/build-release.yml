@@ -26,7 +26,7 @@ jobs:
     # Cap each leg's run time below the default 6h; a real agent build finishes
     # well within this. It doesn't bound queue time: a leg still waiting for a
     # runner holds up `release`/`publish`.
-    timeout-minutes: 60
+    timeout-minutes: ${{ matrix.timeout || 60 }}
     strategy:
       fail-fast: false
       matrix:
@@ -60,6 +60,8 @@ jobs:
           - os: macos-15-intel
             platform: macos-x86_64
             experimental: true
+            # Intel runners compile the Agent's Bazel targets far slower than arm64
+            timeout: 120
 
           # Windows builds
           - os: windows-latest
@@ -97,8 +99,11 @@ jobs:
 
       - name: Install build dependencies (macOS)
         if: runner.os == 'macOS'
+        # The runner images ship cmake. `brew install` would upgrade it, and Homebrew
+        # no longer builds Intel bottles, so on Intel that means ~30 minutes compiling
+        # cmake from source.
         run: |
-          brew install cmake
+          command -v cmake > /dev/null || brew install cmake
 
       - name: Install build dependencies (Windows)
         if: runner.os == 'Windows'
