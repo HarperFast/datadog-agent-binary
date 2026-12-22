@@ -23,9 +23,9 @@ jobs:
     # `release`/`publish`, which depend on this job. The publish step skips any
     # platform whose binary is missing.
     continue-on-error: ${{ matrix.experimental || false }}
-    # Cap each leg so a runner that never gets scheduled (e.g. a retired runner
-    # image) can't stall the whole build — and therefore the publish — for the
-    # default 6h. A real agent build finishes well within this.
+    # Cap each leg's run time below the default 6h; a real agent build finishes
+    # well within this. It doesn't bound queue time: a leg that never gets a
+    # runner holds up `release`/`publish` until someone cancels it.
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -56,8 +56,7 @@ jobs:
           # macOS builds
           - os: macos-latest
             platform: macos-arm64
-          # Intel Macs are a shrinking target, so this leg doesn't gate the
-          # release. Keep the publish job's OPTIONAL_PLATFORMS in step.
+          # Experimental legs must also be listed in the publish job's OPTIONAL_PLATFORMS.
           - os: macos-15-intel
             platform: macos-x86_64
             experimental: true
@@ -459,7 +458,6 @@ jobs:
           done
         env:
           TAG: ${{ steps.dist-tag.outputs.tag }}
-          # The build matrix's `experimental` legs
           OPTIONAL_PLATFORMS: macos-x86_64
 
       - name: Publish main package
