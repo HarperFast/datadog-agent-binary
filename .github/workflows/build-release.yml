@@ -24,8 +24,9 @@ jobs:
     # platform whose binary is missing.
     continue-on-error: ${{ matrix.experimental || false }}
     # Cap each leg's run time below the default 6h; a real agent build finishes
-    # well within this. It doesn't bound queue time: a leg that never gets a
-    # runner holds up `release`/`publish` until someone cancels it.
+    # well within this. It doesn't bound queue time: a leg still waiting for a
+    # runner holds up `release`/`publish`. If GitHub withdraws a leg's runner,
+    # remove that leg and push the tag again.
     timeout-minutes: 60
     strategy:
       fail-fast: false
