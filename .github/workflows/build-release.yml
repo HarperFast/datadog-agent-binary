@@ -26,7 +26,7 @@ jobs:
     # Cap each leg's run time below the default 6h; a real agent build finishes
     # well within this. It doesn't bound queue time: a leg still waiting for a
     # runner holds up `release`/`publish`. If GitHub withdraws a leg's runner,
-    # remove that leg and push the tag again.
+    # remove that leg on main, then move the tag to that commit.
     timeout-minutes: 60
     strategy:
       fail-fast: false
