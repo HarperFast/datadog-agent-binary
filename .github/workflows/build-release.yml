@@ -54,12 +54,14 @@ jobs:
             platform: linux-arm64
 
           # macOS builds
-          # macOS x86_64 (Intel) is omitted: GitHub has retired the macos-13
-          # Intel runner, so it can't be built on hosted runners. Re-add it with
-          # a self-hosted or cross-compiling runner if Intel-mac support is
-          # needed again.
           - os: macos-latest
             platform: macos-arm64
+          # GitHub-hosted Intel runner (x86_64).
+          # Experimental so that an Intel-only failure, or the image's
+          # retirement, doesn't hold back every other platform's publish.
+          - os: macos-15-intel
+            platform: macos-x86_64
+            experimental: true
 
           # Windows builds
           - os: windows-latest
