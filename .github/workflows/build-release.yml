@@ -56,9 +56,8 @@ jobs:
           # macOS builds
           - os: macos-latest
             platform: macos-arm64
-          # GitHub-hosted Intel runner (x86_64).
-          # Experimental so that an Intel-only failure, or the image's
-          # retirement, doesn't hold back every other platform's publish.
+          # Intel Macs are a shrinking target, so this leg doesn't gate the
+          # release. Keep the publish job's OPTIONAL_PLATFORMS in step.
           - os: macos-15-intel
             platform: macos-x86_64
             experimental: true
@@ -336,7 +335,7 @@ jobs:
 
             - **Linux x86_64**: `datadog-agent-${{ github.ref_name }}-linux-x86_64.tar.gz`
             - **Linux arm64**: `datadog-agent-${{ github.ref_name }}-linux-arm64.tar.gz`
-            - **macOS x86_64**: `datadog-agent-${{ github.ref_name }}-macos-x86_64.tar.gz`
+            - **macOS x86_64** (experimental, absent if its build failed): `datadog-agent-${{ github.ref_name }}-macos-x86_64.tar.gz`
             - **macOS arm64**: `datadog-agent-${{ github.ref_name }}-macos-arm64.tar.gz`
             - **Windows x86_64**: `datadog-agent-${{ github.ref_name }}-windows-x86_64.zip`
 
@@ -446,8 +445,13 @@ jobs:
               if [ "$(npm view "$name@$version" version 2>/dev/null || true)" = "$version" ]; then
                 echo "Skipping $platform - this version is already on npm"
               else
-                npm publish --provenance --access public --tag "$TAG"
-                echo "Published @harperfast/datadog-agent-binary-$platform"
+                if npm publish --provenance --access public --tag "$TAG"; then
+                  echo "Published $name@$version"
+                elif [[ " $OPTIONAL_PLATFORMS " == *" $platform "* ]]; then
+                  echo "::warning::Couldn't publish $name@$version. $platform is optional, so the release carries on without it."
+                else
+                  exit 1
+                fi
               fi
             fi
 
@@ -455,6 +459,8 @@ jobs:
           done
         env:
           TAG: ${{ steps.dist-tag.outputs.tag }}
+          # The build matrix's `experimental` legs
+          OPTIONAL_PLATFORMS: macos-x86_64
 
       - name: Publish main package
         run: |
