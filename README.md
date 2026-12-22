@@ -295,7 +295,7 @@ const binaryPath = await new BinaryManager().ensureBinary();
 | macOS | x86_64 | ⚠️ Experimental |
 | macOS | arm64 | ✅ |
 
-Windows arm64 is blocked by [Chocolatey](https://chocolatey.org) not supporting arm64 natively. Intel macOS builds on GitHub's `macos-15-intel` runner and is experimental: if its build fails, a release has neither the Intel npm package nor the Intel archive, and if only its npm publish fails, the release has the archive but not the package. No Intel npm packages were published after 7.75.5 until these builds resumed.
+Windows arm64 is blocked by [Chocolatey](https://chocolatey.org) not supporting arm64 natively. Intel macOS builds on GitHub's `macos-15-intel` runner and is experimental: a failed Intel build or npm publish doesn't stop a release, so a release can be missing its Intel npm package, its Intel archive, or both. No Intel npm packages were published after 7.75.5 until these builds resumed.
 
 ## Building from source (maintainers)
 
